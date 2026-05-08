@@ -25,92 +25,84 @@ export default function LiveMonitoring() {
   const frameTimesRef = useRef([]);
 
   const piIp = "http://192.168.137.13:5001";
-  const camIp = "http://10.219.80.148";
-  
-  // Directly connect to ESP32 stream (port 81 is standard for ESP32-CAM)
-  const camStreamUrl = "http://10.219.80.148:81/stream";
-  
-  const backendPiStatus = "http://127.0.0.1:5000/pi_status";
+  const camIp = "http://10.230.151.148";
+  const camStreamUrl = "http://10.230.151.148:81/stream";
 
-  // Poll Pi status
+  // Use relative URLs - works both in dev (port 5173) and production (port 5000)
+  const API_BASE = window.location.port === '5173' ? 'http://127.0.0.1:5000' : '';
+  const liveStatusUrl = `${API_BASE}/live_status`;
+  const backendPiStatus = `${API_BASE}/pi_status`;
+
+  // Poll live_status: real AI inference on actual camera frames
   useEffect(() => {
-    let pollingInterval;
-
-    const fetchPiStatus = async () => {
+    const fetchLiveStatus = async () => {
+      // Try real Pi first, then fall back to laptop live_status
       try {
-        const response = await fetch(backendPiStatus);
-        if (response.ok) {
-          const data = await response.json();
-          if (data.error) throw new Error(data.error);
-
-          setPiConnected(true);
-          setCamConnected(data.cameraStatus === 'connected');
-          setIsDefect(data.isDefect || false);
-          if (data.count !== undefined) setDefectCount(data.count);
-          if (data.frames !== undefined) setFramesProcessed(data.frames);
-          if (data.confidence !== undefined) setConfidence(data.confidence);
-          if (data.piTemp) setPiTemp(data.piTemp);
-          if (data.piCpu) setPiCpu(data.piCpu);
-          if (data.uptime) setPiUptime(data.uptime);
-          if (data.edgeVariance !== undefined) setEdgeVariance(data.edgeVariance);
-          if (data.method) setMethod(data.method);
-          if (data.timestamp) setLastTimestamp(data.timestamp);
-          failureCount = 0;
-
-          // Track FPS
-          const now = Date.now();
-          frameTimesRef.current.push(now);
-          frameTimesRef.current = frameTimesRef.current.filter(t => now - t < 5000);
-          setFps((frameTimesRef.current.length / 5).toFixed(1));
-
-          // Defect history (last 20)
-          if (data.isDefect) {
-            setDefectHistory(prev => [
-              { time: data.timestamp || new Date().toLocaleTimeString(), confidence: data.confidence },
-              ...prev
-            ].slice(0, 20));
-          }
-        } else {
-          throw new Error("Bad response");
-        }
-      } catch {
-        // Fallback to laptop simulation
-        try {
-          const simResponse = await fetch("http://127.0.0.1:5000/simulated_pi_status");
-          if (simResponse.ok) {
-            const data = await simResponse.json();
+        const piResp = await fetch(backendPiStatus, { signal: AbortSignal.timeout(3000) });
+        if (piResp.ok) {
+          const data = await piResp.json();
+          if (!data.error) {
             setPiConnected(true);
-            setCamConnected(true);
+            setCamConnected(data.cameraStatus === 'connected');
             setIsDefect(data.isDefect || false);
             if (data.count !== undefined) setDefectCount(data.count);
             if (data.frames !== undefined) setFramesProcessed(data.frames);
             if (data.confidence !== undefined) setConfidence(data.confidence);
+            if (data.piTemp) setPiTemp(data.piTemp);
+            if (data.piCpu) setPiCpu(data.piCpu);
+            if (data.uptime) setPiUptime(data.uptime);
             if (data.edgeVariance !== undefined) setEdgeVariance(data.edgeVariance);
             if (data.method) setMethod(data.method);
             if (data.timestamp) setLastTimestamp(data.timestamp);
-            
-            const now = Date.now();
-            frameTimesRef.current.push(now);
-            frameTimesRef.current = frameTimesRef.current.filter(t => now - t < 5000);
-            setFps((frameTimesRef.current.length / 5).toFixed(1));
-
             if (data.isDefect) {
               setDefectHistory(prev => [
                 { time: data.timestamp || new Date().toLocaleTimeString(), confidence: data.confidence },
                 ...prev
               ].slice(0, 20));
             }
+            return;
           }
-        } catch (simErr) {
-          setPiConnected(false);
-          setCamConnected(false);
         }
+      } catch { /* Pi offline, fall through */ }
+
+      // Laptop AI: real inference on actual camera frame
+      try {
+        const liveResp = await fetch(liveStatusUrl);
+        if (liveResp.ok) {
+          const data = await liveResp.json();
+          if (data.error) return;
+          setPiConnected(true);
+          setCamConnected(data.cameraStatus === 'connected');
+          setIsDefect(data.isDefect || false);
+          if (data.count !== undefined) setDefectCount(data.count);
+          if (data.frames !== undefined) setFramesProcessed(data.frames);
+          if (data.confidence !== undefined) setConfidence(data.confidence);
+          if (data.edgeVariance !== undefined) setEdgeVariance(data.edgeVariance);
+          if (data.method) setMethod(data.method);
+          if (data.timestamp) setLastTimestamp(data.timestamp);
+          if (data.uptime) setPiUptime(data.uptime);
+
+          const now = Date.now();
+          frameTimesRef.current.push(now);
+          frameTimesRef.current = frameTimesRef.current.filter(t => now - t < 5000);
+          setFps((frameTimesRef.current.length / 5).toFixed(1));
+
+          if (data.isDefect) {
+            setDefectHistory(prev => [
+              { time: data.timestamp || new Date().toLocaleTimeString(), confidence: data.confidence },
+              ...prev
+            ].slice(0, 20));
+          }
+        }
+      } catch {
+        setPiConnected(false);
+        setCamConnected(false);
       }
     };
 
-    fetchPiStatus();
-    pollingInterval = setInterval(fetchPiStatus, 1000);
-    return () => clearInterval(pollingInterval);
+    fetchLiveStatus();
+    const interval = setInterval(fetchLiveStatus, 2000);
+    return () => clearInterval(interval);
   }, []);
 
   const defectRate = framesProcessed > 0 ? ((defectCount / framesProcessed) * 100).toFixed(1) : '0.0';
@@ -209,24 +201,14 @@ export default function LiveMonitoring() {
           
           <div className="relative bg-slate-900 flex items-center justify-center overflow-hidden min-h-[420px]">
             <img 
-              src={camStreamUrl}
+              src="http://10.230.151.148:81/stream"
               alt="Live Camera Stream"
               className={clsx(
-                "w-full h-full object-contain transition-all duration-300",
+                "w-full h-full object-cover transition-all duration-300",
                 isDefect && piConnected ? "brightness-110" : ""
               )}
               onLoad={() => setCamConnected(true)}
-              onError={(e) => {
-                const target = e.target;
-                if (target.src.includes(':81/stream')) {
-                  target.src = 'http://10.219.80.148/stream';
-                } else if (target.src.includes('/stream') && !target.src.includes(':81')) {
-                  target.src = 'http://10.219.80.148:8080/video';
-                } else {
-                  target.style.opacity = '0.3';
-                  setCamConnected(false);
-                }
-              }}
+              onError={() => setCamConnected(false)}
             />
 
             {/* Defect overlay border */}
@@ -282,9 +264,9 @@ export default function LiveMonitoring() {
             <div className="p-4 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between bg-gradient-to-r from-purple-50 to-fuchsia-50 dark:from-purple-900/20 dark:to-fuchsia-900/20">
               <div className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200">
                 <Cpu className="w-5 h-5 text-purple-500" />
-                Raspberry Pi Prediction
+                AI Defect Analysis
                 <span className="text-xs font-mono bg-purple-100 dark:bg-purple-800 text-purple-600 dark:text-purple-300 px-2 py-0.5 rounded-md ml-2">
-                  {piIp.replace('http://', '')}
+                  Laptop CNN Model
                 </span>
               </div>
               <div className="flex items-center gap-1.5">

@@ -62,7 +62,7 @@ export default function DashboardHome() {
               <Camera className="w-7 h-7 text-blue-500" />
             </div>
             <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm transition-colors">IP Camera</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-mono transition-colors">10.219.80.148</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-mono transition-colors">10.230.151.148</p>
             <div className={`mt-3 flex items-center justify-center gap-1.5 text-xs font-semibold ${camOnline ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
               <span className={`w-2 h-2 rounded-full ${camOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`}></span>
               {camOnline ? 'Online' : 'Offline'}
@@ -119,7 +119,7 @@ export default function DashboardHome() {
               { label: 'Deep Learning Model', desc: 'Custom CNN (Keras/TensorFlow) trained on 25,000+ fabric images', color: 'bg-blue-500' },
               { label: 'Edge Computing', desc: 'TensorFlow Lite on Raspberry Pi for real-time inference', color: 'bg-purple-500' },
               { label: 'Computer Vision', desc: 'Edge variance analysis + MobileNetV2 content verification', color: 'bg-teal-500' },
-              { label: 'Live Camera Feed', desc: 'ESP32/IP Camera MJPEG stream at http://10.219.80.148', color: 'bg-cyan-500' },
+              { label: 'Live Camera Feed', desc: 'ESP32/IP Camera MJPEG stream at http://10.230.151.148', color: 'bg-cyan-500' },
               { label: 'Web Dashboard', desc: 'React + Vite + TailwindCSS with real-time WebSocket polling', color: 'bg-emerald-500' },
               { label: 'Backend API', desc: 'Flask REST API with CORS proxy for camera & Pi integration', color: 'bg-orange-500' },
             ].map((tech, i) => (

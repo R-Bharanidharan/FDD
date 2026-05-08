@@ -47,7 +47,7 @@ WorkingDirectory=$(pwd)
 ExecStart=$(pwd)/venv/bin/python3 $(pwd)/fabric_detector.py
 Restart=always
 RestartSec=5
-Environment=CAMERA_IP=http://10.219.80.148
+Environment=CAMERA_IP=http://10.230.151.148
 
 [Install]
 WantedBy=multi-user.target

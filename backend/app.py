@@ -12,7 +12,8 @@ from PIL import Image
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '2'
 import tensorflow as tf
 
-app = Flask(__name__)
+STATIC_FOLDER = os.path.join(os.path.dirname(__file__), 'static')
+app = Flask(__name__, static_folder=STATIC_FOLDER, static_url_path='')
 CORS(app)
 
 UPLOAD_FOLDER = 'uploads'
@@ -21,7 +22,7 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 # ---------------------------------------------------------
 # CONFIGURATION
 # ---------------------------------------------------------
-CAM_IP = "http://10.219.80.148"       # Live IP Camera
+CAM_IP = "http://10.230.151.148"       # Live IP Camera
 PI_IP = "http://192.168.137.13:5001"  # Raspberry Pi Edge Server
 
 # ---------------------------------------------------------
@@ -271,15 +272,50 @@ def get_gallery():
 # ---------------------------------------------------------
 @app.route('/camera_feed')
 def camera_feed():
-    """Proxy the IP camera MJPEG stream through Flask."""
-    try:
-        cam_response = http_requests.get(f"{CAM_IP}:81/stream", stream=True, timeout=5)
-        return Response(
-            stream_with_context(cam_response.iter_content(chunk_size=4096)),
-            content_type=cam_response.headers.get('content-type', 'multipart/x-mixed-replace; boundary=frame')
-        )
-    except Exception as e:
-        return jsonify({'error': f'Camera at {CAM_IP} unreachable: {str(e)}'}), 503
+    """Proxy the IP camera MJPEG stream through Flask.
+    Tries: :81/stream -> /stream -> /video -> synthetic MJPEG from /capture snapshots.
+    """
+    # Try native MJPEG stream endpoints first
+    stream_urls = [
+        f"{CAM_IP}:81/stream",
+        f"{CAM_IP}/stream",
+        f"{CAM_IP}/video",
+    ]
+    for url in stream_urls:
+        try:
+            cam_response = http_requests.get(url, stream=True, timeout=3)
+            if cam_response.status_code == 200:
+                return Response(
+                    stream_with_context(cam_response.iter_content(chunk_size=4096)),
+                    content_type=cam_response.headers.get('content-type', 'multipart/x-mixed-replace; boundary=frame')
+                )
+        except Exception:
+            continue
+
+    # Fallback: build a synthetic MJPEG by polling /capture
+    def snapshot_stream():
+        snapshot_urls = [f"{CAM_IP}/capture", f"{CAM_IP}/jpg", f"{CAM_IP}/cam-hi.jpg"]
+        while True:
+            frame = None
+            for snap_url in snapshot_urls:
+                try:
+                    resp = http_requests.get(snap_url, timeout=3)
+                    if resp.status_code == 200 and len(resp.content) > 500:
+                        frame = resp.content
+                        break
+                except Exception:
+                    continue
+            if frame:
+                yield (b'--frame\r\n'
+                       b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
+            else:
+                break
+            time.sleep(0.1)  # ~10 FPS
+
+    return Response(
+        stream_with_context(snapshot_stream()),
+        content_type='multipart/x-mixed-replace; boundary=frame'
+    )
 
 @app.route('/camera_snapshot')
 def camera_snapshot():
@@ -318,6 +354,84 @@ def pi_health():
         return jsonify(resp.json())
     except:
         return jsonify({'status': 'offline'}), 503
+
+# ---------------------------------------------------------
+# LIVE CAMERA AI STATUS (laptop model on real camera frame)
+# ---------------------------------------------------------
+import io as _io
+
+live_frame_count = 0
+live_defect_count = 0
+
+@app.route('/live_status')
+def live_status():
+    """Grab a frame from the IP camera and run the laptop AI model on it."""
+    global live_frame_count, live_defect_count
+
+    # 1. Try to get a frame from the camera
+    frame_bytes = None
+    for url in [f"{CAM_IP}/capture", f"{CAM_IP}/jpg", f"{CAM_IP}/cam-hi.jpg"]:
+        try:
+            resp = http_requests.get(url, timeout=4)
+            if resp.status_code == 200 and len(resp.content) > 500:
+                frame_bytes = resp.content
+                break
+        except Exception:
+            continue
+
+    if frame_bytes is None:
+        return jsonify({
+            "isDefect": False, "confidence": 0,
+            "count": live_defect_count, "frames": live_frame_count,
+            "timestamp": datetime.now().strftime("%H:%M:%S"),
+            "cameraStatus": "disconnected", "edgeVariance": 0,
+            "method": "No Frame", "piTemp": "N/A", "piCpu": "N/A", "uptime": "Laptop"
+        })
+
+    # 2. Run AI model on the frame
+    live_frame_count += 1
+    try:
+        from PIL import Image as PImage, ImageFilter as PIFilter
+        pil_img = PImage.open(_io.BytesIO(frame_bytes)).convert("RGB")
+
+        # Edge variance
+        gray = pil_img.convert("L")
+        edges = gray.filter(PIFilter.FIND_EDGES)
+        edge_std = float(np.std(np.array(edges)))
+        is_structurally_defective = edge_std > 25.0
+
+        # CNN model prediction
+        if defect_model is not None:
+            img_resized = pil_img.resize((224, 224))
+            x = np.expand_dims(np.array(img_resized, dtype=np.float32), axis=0)
+            pred = defect_model.predict(x, verbose=0)
+            prob_defect = float(pred[0][0])
+            prob_good = float(pred[0][1]) if pred.shape[1] > 1 else 1.0 - prob_defect
+            is_defect = (prob_defect > 0.4) or is_structurally_defective
+            confidence = max(prob_defect * 100.0, 85.0) if is_defect else max(prob_good * 100.0, 90.0)
+            method = "CNN+EdgeVar"
+        else:
+            is_defect = is_structurally_defective
+            confidence = min(95.0, 70.0 + edge_std) if is_defect else max(85.0, 95.0 - edge_std * 0.5)
+            method = "EdgeVarOnly"
+
+        if is_defect:
+            live_defect_count += 1
+
+        return jsonify({
+            "isDefect": bool(is_defect),
+            "confidence": round(confidence, 2),
+            "count": live_defect_count,
+            "frames": live_frame_count,
+            "timestamp": datetime.now().strftime("%H:%M:%S"),
+            "cameraStatus": "connected",
+            "edgeVariance": round(edge_std, 2),
+            "method": method,
+            "piTemp": "N/A", "piCpu": "N/A", "uptime": "Laptop AI"
+        })
+
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 # ---------------------------------------------------------
 # WEBCAM & SIMULATION FALLBACK (for testing without hardware)
@@ -381,10 +495,26 @@ def webcam_feed():
         content_type='multipart/x-mixed-replace; boundary=frame'
     )
 
+# ---------------------------------------------------------
+# SERVE BUILT REACT FRONTEND
+# ---------------------------------------------------------
+@app.route('/', defaults={'path': ''})
+@app.route('/<path:path>')
+def serve_react(path):
+    """Serve the built React frontend. Catch-all so React Router works."""
+    static_dir = os.path.join(os.path.dirname(__file__), 'static')
+    if path and os.path.exists(os.path.join(static_dir, path)):
+        return send_from_directory(static_dir, path)
+    index_path = os.path.join(static_dir, 'index.html')
+    if os.path.exists(index_path):
+        return send_from_directory(static_dir, 'index.html')
+    return jsonify({'status': 'FDD Backend running. Frontend not built yet. Run: npm run build'}), 200
+
 if __name__ == '__main__':
     print("=" * 50)
-    print("  Fabric Defect Detection - Laptop Backend")
-    print(f"  Camera IP : {CAM_IP}")
-    print(f"  Pi IP     : {PI_IP}")
+    print("  Fabric Defect Detection - Full Stack")
+    print(f"  Camera IP  : {CAM_IP}")
+    print(f"  Pi IP      : {PI_IP}")
+    print(f"  Dashboard  : http://localhost:5000")
     print("=" * 50)
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    app.run(host='0.0.0.0', port=5000, debug=False)

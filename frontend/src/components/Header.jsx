@@ -20,7 +20,7 @@ export default function Header() {
   useEffect(() => {
     const pollAlerts = async () => {
       try {
-        const response = await fetch('http://127.0.0.1:5000/pi_status');
+        const response = await fetch('' + (window.location.port === '5173' ? 'http://127.0.0.1:5000' : '') + '/pi_status');
         if (response.ok) {
           const data = await response.json();
           if (data.isDefect) {
@@ -98,7 +98,7 @@ export default function Header() {
                       </div>
                       <div>
                         <p className="text-sm font-bold text-red-700 dark:text-red-400 leading-tight mb-1">Defect Detected in Live Feed</p>
-                        <p className="text-xs text-red-600/80 dark:text-red-400/80">Camera: 10.219.80.148</p>
+                        <p className="text-xs text-red-600/80 dark:text-red-400/80">Camera: 10.230.151.148</p>
                         <div className="mt-2 flex gap-2 text-xs font-semibold">
                           <span className="bg-white/50 dark:bg-black/20 px-2 py-0.5 rounded text-red-700 dark:text-red-300">Conf: {alertDetails.confidence}%</span>
                           <span className="bg-white/50 dark:bg-black/20 px-2 py-0.5 rounded text-red-700 dark:text-red-300">{alertDetails.timestamp}</span>

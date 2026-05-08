@@ -47,7 +47,7 @@ from PIL import Image, ImageFilter
 import requests as http_requests
 
 # ─── Configuration ───────────────────────────────────────────
-CAMERA_IP = os.environ.get("CAMERA_IP", "http://10.219.80.148")
+CAMERA_IP = os.environ.get("CAMERA_IP", "http://10.230.151.148")
 SNAPSHOT_URL = f"{CAMERA_IP}/capture"    # ESP32-CAM snapshot endpoint
 STREAM_URL = f"{CAMERA_IP}"             # MJPEG stream
 PI_PORT = 5001

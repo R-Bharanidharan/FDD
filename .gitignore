@@ -1,10 +1,10 @@
 node_modules/
-venv/
+.env
+.vscode/
 __pycache__/
 *.pyc
-.env
+venv/
+backend/static/
+frontend/dist/
 .DS_Store
-dist/
-build/
-*.tflite
-*.h5
+.idea/
